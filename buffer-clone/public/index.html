@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Publish</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1e21;--mute:#6b7280;--line:#e5e7eb;--acc:#2c4bff;--ok:#16a34a;--bad:#dc2626;--warn:#d97706}
+@media(prefers-color-scheme:dark){:root{--bg:#111318;--card:#1a1d24;--ink:#eceef2;--mute:#9aa3b2;--line:#2a2f3a}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh}
+aside{width:230px;padding:20px 16px;border-right:1px solid var(--line);background:var(--card);flex:none}
+h1{font-size:18px;margin:0 0 20px}main{flex:1;padding:24px;max-width:960px}
+.ch{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px}.dot{width:8px;height:8px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok)}
+.ch small{color:var(--mute);margin-left:auto}
+button,input,textarea,select{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 12px;cursor:pointer}
+button.p{background:var(--acc);border-color:var(--acc);color:#fff}button.p:disabled{opacity:.5}
+input,textarea,select{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px}
+nav{display:flex;gap:6px;margin-bottom:18px;align-items:center}nav button.act{background:var(--ink);color:var(--bg)}nav .sp{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:12px;align-items:flex-start}.row img{width:72px;height:72px;object-fit:cover;border-radius:8px}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);margin:4px 4px 0 0}
+.published{color:var(--ok)}.failed{color:var(--bad)}.scheduled{color:var(--acc)}.draft{color:var(--mute)}.publishing{color:var(--warn)}
+.mute{color:var(--mute);font-size:13px}label{display:block;margin:10px 0 4px;font-size:13px;color:var(--mute)}
+.chips label{display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;color:var(--ink);border:1px solid var(--line);padding:6px 10px;border-radius:99px}.chips input{width:auto}
+.chips label.off{opacity:.4}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}.cal>div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px;min-height:120px;font-size:12px}
+.cal b{display:block;margin-bottom:4px}.cal .it{padding:2px 4px;border-radius:4px;background:var(--bg);margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);width:min(560px,94vw);padding:20px}dialog::backdrop{background:#0008}
+.slots td{padding:3px 6px}.err{color:var(--bad);font-size:13px;margin-top:8px}
+@media(max-width:700px){body{flex-direction:column}aside{width:auto;border:0}.cal{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<aside><h1>📬 Publish</h1><div id="chs"></div></aside>
+<main>
+<nav><button data-v="queue" class="act">Queue</button><button data-v="drafts">Drafts</button><button data-v="sent">Published</button><button data-v="calendar">Calendar</button><button data-v="settings">Schedule</button><span class="sp"></span><button class="p" id="new">+ New post</button></nav>
+<div id="view"></div>
+</main>
+<dialog id="dlg"><form id="f">
+<h3 style="margin:0 0 6px">New post</h3>
+<div class="chips" id="pick"></div>
+<label>Text</label><textarea name="text" rows="5" required></textarea><div class="mute" id="cnt"></div>
+<label>Image URL (required for Instagram)</label><input name="imageUrl" type="url" placeholder="https://…/photo.jpg">
+<label>Blog title (optional)</label><input name="title">
+<label>Link (optional)</label><input name="link" type="url">
+<label>When</label>
+<select name="mode"><option value="queue">Add to queue (next free slot)</option><option value="now">Publish now</option><option value="schedule">Schedule for a specific time</option><option value="draft">Save as draft</option></select>
+<input name="scheduledAt" type="datetime-local" style="margin-top:8px;display:none">
+<div class="err" id="err"></div>
+<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button type="button" id="cancel">Cancel</button><button class="p" id="go">Submit</button></div>
+</form></dialog>
+<script>
+const $=s=>document.querySelector(s),api=async(m,u,b)=>{const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b&&JSON.stringify(b)});const d=await r.json();if(!r.ok)throw Error(d.error);return d};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=d=>new Date(d).toLocaleString([], {weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+let view='queue',channels=[],posts=[],sched={};const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+async function load(){[channels,posts,sched]=await Promise.all([api('GET','/api/channels'),api('GET','/api/posts'),api('GET','/api/schedules')]);render()}
+function render(){
+ $('#chs').innerHTML=channels.map(c=>`<div class="ch"><span class="dot ${c.connected?'on':''}"></span>${esc(c.name)}<small>${c.connected?'connected':'not set up'}</small></div>`).join('');
+ document.querySelectorAll('nav [data-v]').forEach(b=>b.classList.toggle('act',b.dataset.v===view));
+ const v=$('#view');
+ if(view==='settings')return v.innerHTML=settings();
+ if(view==='calendar')return v.innerHTML=calendar();
+ const f={queue:t=>t.status==='scheduled'||t.status==='publishing',drafts:t=>t.status==='draft',sent:t=>t.status==='published'||t.status==='failed'}[view];
+ const items=posts.flatMap(p=>p.targets.filter(f).map(t=>({p,t}))).sort((a,b)=>new Date(a.t.scheduledAt||a.p.createdAt)-new Date(b.t.scheduledAt||b.p.createdAt));
+ if(view==='sent')items.reverse();
+ v.innerHTML=items.map(({p,t})=>`<div class="card"><div class="row">${p.imageUrl?`<img src="${esc(p.imageUrl)}" alt="">`:''}<div style="flex:1">
+ <span class="tag">${esc(t.channel)}</span><span class="tag ${t.status}">${t.status}</span> <span class="mute">${t.scheduledAt?fmt(t.scheduledAt):''}</span>
+ <div style="margin:6px 0;white-space:pre-wrap">${esc(p.text.slice(0,280))}</div>
+ ${t.error?`<div class="err">${esc(t.error)}</div>`:''}${t.url?`<a href="${esc(t.url)}" target="_blank" rel="noopener">View post ↗</a>`:''}</div>
+ <div>${t.status==='failed'?`<button data-retry="${p.id}">Retry</button> `:''}<button data-del="${p.id}">Delete</button></div></div></div>`).join('')||'<p class="mute">Nothing here yet.</p>';
+}
+function calendar(){
+ const s=new Date();s.setHours(0,0,0,0);const days=[...Array(14)].map((_,i)=>new Date(s.getFullYear(),s.getMonth(),s.getDate()+i));
+ const its=posts.flatMap(p=>p.targets.filter(t=>t.scheduledAt).map(t=>({p,t})));
+ return '<div class="cal">'+days.map(d=>`<div><b>${DAYS[d.getDay()]} ${d.getDate()}/${d.getMonth()+1}</b>${its.filter(({t})=>new Date(t.scheduledAt).toDateString()===d.toDateString()).sort((a,b)=>new Date(a.t.scheduledAt)-new Date(b.t.scheduledAt)).map(({p,t})=>`<div class="it ${t.status}" title="${esc(p.text)}">${new Date(t.scheduledAt).toTimeString().slice(0,5)} ${esc(t.channel.slice(0,2).toUpperCase())} ${esc(p.text)}</div>`).join('')}</div>`).join('')+'</div>';
+}
+function settings(){
+ return channels.map(c=>`<div class="card"><b>${esc(c.name)}</b> <span class="mute">posting times (server time zone)</span>
+ <table class="slots">${DAYS.map((n,d)=>`<tr><td>${n}</td><td><input data-ch="${c.id}" data-day="${d}" value="${(sched[c.id]||[]).filter(s=>s.day===d).map(s=>s.time).sort().join(', ')}" placeholder="09:00, 18:00"></td></tr>`).join('')}</table></div>`).join('')+'<button class="p" id="saveSched">Save schedule</button> <span id="ok" class="mute"></span>';
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.v){view=b.dataset.v;render()}
+ if(b.dataset.del&&confirm('Delete this post?')){await api('DELETE','/api/posts/'+b.dataset.del);load()}
+ if(b.dataset.retry){await api('POST','/api/posts/'+b.dataset.retry+'/retry');setTimeout(load,1500)}
+ if(b.id==='saveSched'){const n={};channels.forEach(c=>n[c.id]=[]);
+  document.querySelectorAll('[data-ch]').forEach(i=>i.value.split(',').map(x=>x.trim()).filter(x=>/^\d{1,2}:\d{2}$/.test(x)).forEach(t=>n[i.dataset.ch].push({day:+i.dataset.day,time:t.padStart(5,'0')})));
+  sched=await api('PUT','/api/schedules',n);$('#ok').textContent='Saved ✓'}
+});
+$('#new').onclick=()=>{$('#pick').innerHTML=channels.map(c=>`<label class="${c.connected?'':'off'}"><input type="checkbox" name="ch" value="${c.id}" ${c.connected?'checked':''}>${esc(c.name)}</label>`).join('');$('#err').textContent='';$('#dlg').showModal()};
+$('#cancel').onclick=()=>$('#dlg').close();
+$('#f').mode.onchange=e=>$('#f').scheduledAt.style.display=e.target.value==='schedule'?'block':'none';
+$('#f').text.oninput=e=>$('#cnt').textContent=e.target.value.length+' chars (Instagram max 2200)';
+$('#f').onsubmit=async e=>{e.preventDefault();const f=e.target;$('#go').disabled=true;$('#err').textContent='';
+ try{await api('POST','/api/posts',{text:f.text.value,imageUrl:f.imageUrl.value,title:f.title.value,link:f.link.value,mode:f.mode.value,
+  scheduledAt:f.scheduledAt.value&&new Date(f.scheduledAt.value).toISOString(),channels:[...document.querySelectorAll('[name=ch]:checked')].map(i=>i.value)});
+  f.reset();$('#dlg').close();view=f.mode.value==='now'?'sent':'queue';load()}catch(x){$('#err').textContent=x.message}$('#go').disabled=false};
+load();setInterval(load,20000);
+</script></body></html>
